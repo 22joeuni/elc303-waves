@@ -1,0 +1,10 @@
+{
+  "name": "ELC303 · مراجعة الموجات",
+  "short_name": "ELC303",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f4f6fb",
+  "theme_color": "#0d1b3e",
+  "lang": "ar",
+  "dir": "rtl"
+}

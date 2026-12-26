@@ -13,7 +13,7 @@
   var prof = null;
   var saveTimer = null;
 
-  function blank() { return { star: {}, wrong: {}, notes: {}, opened: {}, notice: false }; }
+  function blank() { return { star: {}, wrong: {}, notes: {}, opened: {}, picked: {}, notice: false }; }
 
   function loadProfile(c) {
     try {
@@ -22,7 +22,7 @@
       var p = JSON.parse(raw);
       return {
         star: p.star || {}, wrong: p.wrong || {}, notes: p.notes || {},
-        opened: p.opened || {}, notice: !!p.notice
+        opened: p.opened || {}, picked: p.picked || {}, notice: !!p.notice
       };
     } catch (e) { return null; }
   }
@@ -113,7 +113,7 @@
     });
 
     var rev = $('.reveal', art);
-    rev.addEventListener('click', function () {
+    if (rev) rev.addEventListener('click', function () {
       var sol = $('.solution', art);
       var opening = sol.hidden;
       sol.hidden = !opening;
@@ -156,6 +156,7 @@
     wr.classList.toggle('on', !!prof.wrong[id]);
     var n = $('.note', art);
     if (document.activeElement !== n) n.value = prof.notes[id] || '';
+    if (art.classList.contains('q-mcq')) paintQuiz(art);
   }
 
   function counts() {
@@ -174,7 +175,111 @@
     $$('.cnt[data-c="note"]').forEach(function (e) { e.textContent = c.note; });
   }
 
+  /* ---------- quiz (multiple choice) ---------- */
+
+  function mcqs() { return $$('.q-mcq'); }
+
+  function paintQuiz(art) {
+    var id = art.dataset.id;
+    var correct = art.dataset.correct;
+    var picked = prof.picked[id];
+    $$('.choice', art).forEach(function (b) {
+      var k = b.dataset.k;
+      var mark = $('.mark', b);
+      b.classList.remove('is-picked', 'is-correct', 'is-wrong');
+      mark.textContent = '';
+      if (!picked) return;
+      if (k === correct) { b.classList.add('is-correct'); mark.textContent = '\u2713'; }
+      if (k === picked && k !== correct) { b.classList.add('is-wrong'); mark.textContent = '\u2715'; }
+      if (k === picked) b.classList.add('is-picked');
+    });
+
+    var fb = $('.feedback', art);
+    var sol = $('.solution', art);
+    if (!picked) {
+      fb.hidden = true;
+      fb.innerHTML = '';
+      sol.hidden = true;
+      return;
+    }
+    var ok = picked === correct;
+    fb.hidden = false;
+    fb.className = 'feedback ' + (ok ? 'ok' : 'no');
+    fb.innerHTML = (ok
+      ? '<b>صح \u2713</b> <span class="fbsub">(' + correct + ')</span>'
+      : '<b>غلط \u2715</b> <span class="fbsub">الإجابة الصح (' + correct + ')</span>')
+      + ' <button class="retry" type="button">جرّب تاني</button>';
+    $('.retry', fb).addEventListener('click', function (e) {
+      e.stopPropagation();
+      delete prof.picked[id];
+      save();
+      paintQuiz(art);
+      paintQuizBar();
+      paintMe();
+    });
+    sol.hidden = false;
+  }
+
+  function paintQuizBar() {
+    var bar = $('#quizbar');
+    if (!bar) return;
+    var all = mcqs(), done = 0, right = 0;
+    all.forEach(function (art) {
+      var p = prof.picked[art.dataset.id];
+      if (!p) return;
+      done++;
+      if (p === art.dataset.correct) right++;
+    });
+    bar.textContent = 'جاوبت ' + done + ' من ' + all.length + ' · صح ' + right + ' · غلط ' + (done - right);
+  }
+
+  function nextMcq(art) {
+    var all = mcqs();
+    var i = all.indexOf(art);
+    var nx = all[i + 1];
+    if (!nx) {
+      var b = $('.navbtn.next', art);
+      b.textContent = 'خلصت الـ MCQ ✓';
+      b.disabled = true;
+      return;
+    }
+    openCard(nx, true);
+    paintCard(nx);
+    setTimeout(function () { nx.scrollIntoView({ block: 'start' }); }, 40);
+  }
+
+  $$('.q-mcq').forEach(function (art) {
+    $$('.choice', art).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var id = art.dataset.id;
+        if (prof.picked[id]) return;
+        var k = b.dataset.k;
+        prof.picked[id] = k;
+        if (k !== art.dataset.correct) prof.wrong[id] = 1;
+        save();
+        paintCard(art);
+        paintCounts();
+        paintQuizBar();
+        paintMe();
+      });
+    });
+
+    var next = $('.navbtn.next', art);
+    if (next) next.addEventListener('click', function () { nextMcq(art); });
+
+    var skip = $('.navbtn.skip', art);
+    if (skip) skip.addEventListener('click', function () {
+      prof.star[art.dataset.id] = 1;
+      save();
+      paintCard(art);
+      paintCounts();
+      paintMe();
+      nextMcq(art);
+    });
+  });
+
   /* ---------- filters ---------- */
+
 
   var filter = 'all';
   $$('.chip').forEach(function (b) {
@@ -255,6 +360,14 @@
     $('#meWrong').textContent = c.wrong;
     $('#meStar').textContent = c.star;
     $('#meNotes').textContent = c.note;
+    var all = mcqs(), done = 0, right = 0;
+    all.forEach(function (art) {
+      var p = prof.picked[art.dataset.id];
+      if (!p) return;
+      done++; if (p === art.dataset.correct) right++;
+    });
+    var meQ = $('#meQuiz');
+    if (meQ) meQ.textContent = done + ' من ' + all.length + ' (صح ' + right + ' · غلط ' + (done - right) + ')';
     listInto($('#listWrong'), Object.keys(prof.wrong), 'لسه مفيش أسئلة متعلّمة كغلط.');
     listInto($('#listStar'), Object.keys(prof.star), 'لسه مفيش أسئلة منجّمة.');
     var box = $('#listNotes');
@@ -293,7 +406,8 @@
     $$('.q').forEach(function (art) {
       openCard(art, false);
       var sol = $('.solution', art);
-      if (!sol.hidden) { $('.reveal', art).click(); }
+      var rv = $('.reveal', art);
+      if (rv && !sol.hidden) { rv.click(); }
       paintCard(art);
     });
     paintCounts();
@@ -327,6 +441,7 @@
   function paint() {
     $$('.q').forEach(paintCard);
     paintCounts();
+    paintQuizBar();
     applyFilter();
     paintMe();
   }
